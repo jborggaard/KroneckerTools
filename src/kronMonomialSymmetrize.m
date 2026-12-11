@@ -1,13 +1,21 @@
 function [c] = kronMonomialSymmetrize(c, b, d, verbose)
 %kronMonomialSymmetrize Symmetrization of Kronecker coefficients.
 %
+%  Replaces each coefficient of a Kronecker monomial of degree d by the
+%  average over all coefficients that multiply the same monomial, e.g. with
+%  b = 2, d = 2:  c = [1 1 0 2]  becomes  [1 0.5 0.5 2].
+%
 %  Input Variables:
-%     c - coefficients of the Kronecker polynomial (row vector of coefficients)
-%         c has size (1,b^degree) or (b^degree,1), where
+%     c - coefficients of the Kronecker polynomial, a row or column vector
+%         with b^d entries, or a matrix with b^d columns (each row is
+%         symmetrized)
 %     b - number of variables in the multinomial
-%     degree - degree of the multinomial terms (c should have n^degree terms)
+%     d - degree of the multinomial terms
 %
 %  Returns: symmetrized coefficients of the multinomial (same shape as c)
+%
+%  The monomial groups come from kronMonomialGroups, which computes them
+%  once per (b,d) and caches them, so repeated calls are cheap.
 %
 %  Authors: John Burkardt, University of Pittsburgh
 %           Jeff Borggaard, Virginia Tech
@@ -21,77 +29,42 @@ function [c] = kronMonomialSymmetrize(c, b, d, verbose)
 %%
 
   % preprocess the inputs
-  if ( nargin < 4 ) 
-    verbose = false; 
+  if ( nargin < 4 )
+    verbose = false;
   end
-  if ( nargin < 3 ) 
+  if ( nargin < 3 )
     error('kronMonomialSymmetrize expects 3 consistent inputs: coefficients, number of variables, and degree')
   end
 
-  % test the inputs for consistency
   n = b^d;
-  
-  if numel(c) ~= n
-      error('Input vector c has length %d, but expected b^d = %d', numel(c), n);
-  end
-
-  % Ensure c is a column vector for processing
-  isRow = isrow(c);
-  c = c(:);
-
-  if verbose
-      fprintf('Processing vector of size %d (b=%d, d=%d)...\n', n, b, d);
-  end
-
-  % Generate indices using the smallest data type required to store the
-  % matrix of size (b^d x d) where each row is an index tuple.
-  
-  if b < 256
-      intType = 'uint8';
-  elseif b < 65536
-      intType = 'uint16';
+  if ( isvector(c) && numel(c)==n )
+    isRow = isrow(c);
+    c = c(:).';
+  elseif ( size(c,2)==n )
+    isRow = true;
   else
-      intType = 'uint32';
-  end
-  
-  % Preallocate indices. 
-  idx_mat = zeros(n, d, intType);
-  
-  % Create a temporary vector 0 to n-1
-  tmp = 0:n-1;
-  
-  % Fill columns (Convert linear index to base-b subscripts)
-  for k = d:-1:1
-    idx_mat(:, k) = mod(tmp, b) + 1;
-    tmp = floor(tmp / b);
+    error('Input c has %d entries (or columns), but expected b^d = %d', numel(c), n);
   end
 
-  % Identify similar monomials by sorting rows, e.g. [2, 1, 3] becomes [1, 2, 3]
-  % Permutations of the same term will now have identical rows.
-  idx_mat = sort(idx_mat, 2);
+  if ( verbose )
+    fprintf('Symmetrizing %d row(s) of size %d (b=%d, d=%d)...\n', size(c,1), n, b, d);
+  end
 
-  % Map unique rows to group monomial terms
-  % groupIDs is a vector size N where equivalent terms share the same ID.
-  [~, ~, groupIDs] = unique(idx_mat, 'rows');
+  if ( d<=1 )
+    if ( ~isRow ), c = c.'; end
+    return
+  end
 
-  % Average and Scatter (the averages are the balanced coefficients)
-  % Sum values per group
-  groupSums = accumarray(groupIDs, c);
-  % Count elements per group
-  groupCounts = accumarray(groupIDs, 1);
-  
-  % Calculate means
-  groupMeans = groupSums ./ groupCounts;
-  
-  % Map means back to original positions
-  c = groupMeans(groupIDs);
+  G   = kronMonomialGroups(b,d);
+  key = G.key;
+  for r=1:size(c,1)
+    sums   = accumarray(key, c(r,:).', [n,1]);
+    c(r,:) = (sums(key)./G.count(key)).';
+  end
 
   % return the symmetrized coefficients in the same form (row or column)
-  if isRow
+  if ( ~isRow )
     c = c.';
   end
-  
-  if verbose
-    fprintf('Symmetrization complete.\n');
-  end
+
 end

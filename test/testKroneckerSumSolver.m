@@ -1,6 +1,7 @@
 %
 %  Test Kronecker sum solution strategy
 addpath('../src/')
+clear A
 testcase = 5;
 n = 7;
 rng(0,'twister')
@@ -67,7 +68,7 @@ switch testcase
         + kron(eye(n^3),kron(A{2},eye(n  ))) ...
         + kron(eye(n^4),     A{1}         ) )*xe;
 
-    x = KroneckerSumSolver(A,b,5);
+    x = KroneckerSumSolver(A,b,5,'default',1e-8);
 %    xNew = KroneckerSumSolverNew(A,b,5);
 
     % reshape(x-xe,n,n^4)

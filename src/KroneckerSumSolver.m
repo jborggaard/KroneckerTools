@@ -1,122 +1,130 @@
-function [x] = KroneckerSumSolver(A,b,degree,M)
-%KroneckerSumSolver Provides an efficient solution for a Kronecker sum system
+function [x,solver] = KroneckerSumSolver(A,b,degree,solver,tol)
+%KroneckerSumSolver Solves a k-way Lyapunov (Kronecker sum) system.
 %
-%  Implements an N-Way version of the Bartels-Stewart algorithm for a 
-%  special Kronecker sum system (the special case all matrices are the same)
-%  with an additional
+%  Solves the linear system
 %
-%  (kron(A{d},eye(n^(d-1))) + ... + kron(eye(n^(d-1),A{1}))+diag(M))x = b
+%     (kron(A,eye(n^(k-1))) + kron(eye(n),kron(A,eye(n^(k-2)))) + ...
+%                                     + kron(eye(n^(k-1)),A)) x = b
 %
-%  where A is a cell array containing d matrices each of size (n,n) 
-%  and b and x are size (n^d,1).  M is an nxn matrix that is added to
-%  block diagonal:  diag(M) = kron(eye(n^(d-1)),M)
+%  with k = degree, by sending it to one of the solvers below.  This is the
+%  single entry point for Kronecker sum solves in QQR and KroneckerTools.
 %
-%  Usage:  [x] = KroneckerSumSolver(A,b,d,M)
+%  Usage:  x = KroneckerSumSolver(A,b,degree);
+%          [x,solver] = KroneckerSumSolver(A,b,degree,solver);
 %
-%  For now, we assume each A{i} is the same (an N-Way Lyapunov equation) but
-%  this can be relaxed by performing a Schur factorization to each A{i}
-%  and performing the proper change of variables.
+%  Inputs:
+%     A       an n-by-n matrix (or a cell array whose entries all equal A,
+%             as used in the bartels-stewart option)
+%     b       right-hand side of length n^degree
+%     degree  number of terms k in the Kronecker sum (k >= 1)
+%     solver  (optional) one of
+%        'default'           'spectral', falling back to 'bartels-stewart'
+%        'dense'             assemble the n^k-by-n^k matrix and use
+%                            backslash (KroneckerSumSolverDense)
+%        'bartels-stewart'   k-way Bartels-Stewart algorithm
+%                            (KroneckerSumSolverBartelsStewart)
+%        'tensor-recursive'  recursive blocked solver by Chen and Kressner
+%                            (KroneckerSumSolverTensorRecursive), which
+%                            needs the optional tensor_recursive directory
+%        'spectral'          diagonalize A and divide by sums of eigenvalues
+%                            (KroneckerSumSolverSpectral).  If the relative
+%                            residual exceeds 1e-8, or the eigenvectors are
+%                            numerically singular, a warning is issued and
+%                            the system is solved by 'bartels-stewart'.
+%        'adi'               recursive ADI solver (KroneckerSumSolverADI,
+%                            not yet implemented)
+
+%        Case, hyphens, underscores and spaces are ignored, so 'BartelsStewart'
+%        and 'bartels' work as well.  The options 'LyapunovRecursive'
+%        and 'LaplaceRecursive' from prior versions select the 
+%        tensor-recursive solver.
 %
-%  This is has been developed for the NLbalancing repository and its 
-%  functionality is consistent with the function KroneckerSumSolver that 
-%  was developed for the QQR problem (without the matrix M).
+%  Outputs:
+%     x       the solution, a column of length n^degree
+%     solver  the solver that was used (useful with 'default')
+%
+%  The 'default' choice is 'spectral' (with the Bartels-Stewart fallback).
+%  In PQR, A is the transposed closed-loop matrix (A+B*k{1})', which is
+%  stable but usually non-normal, so the residual is tested.
+%
+%  To add a solver, write KroneckerSumSolverXxx(A,b,degree) and add a case
+%  below.
 %
 %  Author: Jeff Borggaard, Virginia Tech
+%
+%  Version: 2.0
 %
 %  License: MIT
 %
 %  Part of the KroneckerTools repository: github.com/jborggaard/KroneckerTools
 %%
 
-  n = size(A{1},1);
-
-  
-  %  As a simplification, we assume all A{i} are the same size.  We furthermore
-  %  assume they are all the same (so we can use the kroneckerLeft function as is)
-  %  Both of these can be easily relaxed if an application arises.
-  [U,T] = schur(A{1},'complex');
-
-  b = kroneckerLeft(U',b);
-
-  L = length(A);
-  for l=1:L
-    A{l} = T;
+  if ( iscell(A) )
+    A = A{1};
+  end
+  if ( nargin<4 || isempty(solver) )
+    solver = 'default';
+  end
+  if ( nargin<5 || isempty(tol) )
+    tol    = 1e-8;
   end
   
-  if ( nargin<4 )
-    UMU = sparse(n,n);
-  else
-    UMU = U'*M*U;
+  n = size(A,1);
+  validateattributes(A,{'numeric'},{'size',[n,n]});
+  if ( numel(b)~=n^degree )
+    error('solveKroneckerSum: b must have length n^degree = %d',n^degree)
+  end
+  b = b(:);
+
+  key = lower(regexprep(solver,'[-_ ]','')); % clean up the input
+
+  if ( strcmp(key,'default') )
+    key = 'spectral';
   end
 
-  X = zeros(n,n^(degree-1));
-  B = reshape(b,n,n^(degree-1));
+  switch key
+    case 'dense'
+      solver = 'dense';
+      x = KroneckerSumSolverDense(A,b,degree);
 
-  jIndex = n*ones(1,degree);  jIndex(degree) = n+1;
-  jRange = cell(1,degree);
-
-  last = false;
-  while( ~last )
-    [jIndex,last] = decreaseByOne(jIndex,n);
-
-    diagA = 0;
-    for i=2:degree
-      diagA = diagA + A{i}(jIndex(i),jIndex(i));
-    end
-    At = A{1} + diagA*eye(n) + UMU;
-
-    colIdx = jIndex(2);
-    for i=3:degree
-      colIdx = colIdx + (jIndex(i)-1)*n^(i-2);
-    end
-
-    rhs = B(:,colIdx);
-
-    %  Backsubstitution steps
-    for i=2:degree    % this could be done by decreaseByOne as well
-      jRange{i} = (jIndex(i)+1):n;
-    end
-
-    for i=2:degree
-      if (~isempty(jRange{i}))
-        shift = 1;
-        for j=2:(i-1)
-          shift = shift + (jIndex(j)-1)*n^(j-2);
-        end
-        for j=(i+1):degree
-          shift = shift + (jIndex(j)-1)*n^(j-2);
-        end
-        jIdx = shift + (jRange{i}-1)*n^(i-2);
-
-        rhs = rhs - X(:,jIdx)*A{i}(jIndex(i),jRange{i}).';
+    case {'bartelsstewart','bartels','bs'}
+      solver = 'bartels-stewart';
+      if ( degree==1 )
+        x = A\b;
+      else
+        Al = cell(1,degree);
+        [Al{:}] = deal(A);
+        x = KroneckerSumSolverBartelsStewart(Al,b,degree);
       end
-    end
 
-    X(:,colIdx) = At\rhs;
+    case {'tensorrecursive','lyapunovrecursive','laplacerecursive'}
+      solver = 'tensor-recursive';
+      x = KroneckerSumSolverTensorRecursive(A,b,degree);
 
+    case 'spectral'
+      solver = 'spectral';
+      [x,converged] = KroneckerSumSolverSpectral(A,b,degree,tol);
+      if ( ~converged )
+        st = ['The spectral solver was inaccurate, passing problem to ',...
+             sprintf('the (degree %d) bartels-stewart instead',degree)];
+        warning(st)
+        solver = 'bartels-stewart (spectral failed to meet tolerance)';
+        Al = cell(1,degree);
+        [Al{:}] = deal(A);
+        x = KroneckerSumSolverBartelsStewart(Al,b,degree);
+      end
+
+    case 'adi'
+      solver = 'adi';
+      if ( exist('KroneckerSumSolverADI','file')~=2 )
+        error('solveKroneckerSum: the ADI solver KroneckerSumSolverADI is not available yet')
+      end
+      x = KroneckerSumSolverADI(A,b,degree);
+
+    otherwise
+      error('solveKroneckerSum: unknown solver ''%s''',solver)
   end
 
-  x = X(:);
-  x = real(kroneckerLeft(U,x));
-end
+  x = x(:);
 
-
-function [jIndex,last] = decreaseByOne(jIndex,n)
-%UNTITLED Summary of this function goes here
-%   Detailed explanation goes here
-
-  dp1 = length(jIndex);
-  d   = dp1-1;
-
-  if (jIndex(dp1)==1)
-    jIndex(dp1) = n;
-    jIndex(1:d) = decreaseByOne(jIndex(1:d),n);
-
-  else
-    jIndex(dp1) = jIndex(dp1)-1;
-
-  end
-
-  last = norm(jIndex(2:end)-ones(1,d))==0;
-
-end
+end % function KroneckerSumSolver

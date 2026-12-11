@@ -12,7 +12,7 @@
 %
 %  where w = rand(1,n^3) and B = rand(nB,n^3)
 
-addpath('./src')
+addpath('../src')
 
 % Generate test matrices
 m1 = 4; m2 = 3; m3 = 5; n = 5; nB = 7;
