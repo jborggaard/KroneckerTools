@@ -55,11 +55,14 @@ function [c] = kronMonomialSymmetrize(c, b, d, verbose)
     return
   end
 
+  %  average over each group: sum, divide at the canonical entries only,
+  %  then gather back (requires about two n^d temporaries besides c and the key)
   G   = kronMonomialGroups(b,d);
   key = G.key;
   for r=1:size(c,1)
     sums   = accumarray(key, c(r,:).', [n,1]);
-    c(r,:) = (sums(key)./G.count(key)).';
+    sums(G.canon) = sums(G.canon)./G.groupSize;
+    c(r,:) = sums(key).';
   end
 
   % return the symmetrized coefficients in the same form (row or column)

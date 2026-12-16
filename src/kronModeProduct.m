@@ -17,14 +17,17 @@ function [Y] = kronModeProduct(X,M,a,c,method)
 %
 %  method (optional) selects the implementation:
 %     'auto'        (default) 'pagemtimes' if available; otherwise 'loop'
-%                   when there are no more pages than page rows (c <= a),
-%                   else 'permute'
+%                   when there are no more pages than page rows (c <= a) or
+%                   when the array is huge (a*n*c >= 2.5e7, where 'loop'
+%                   needs one full-size temporary instead of three), else
+%                   'permute'
 %     'pagemtimes'  pagemtimes(X,M.') on the a-by-n-by-c pages (MATLAB R2020b+)
-%     'tensorprod'  tensorprod(X,M,2,2) followed by a permute (MATLAB R2022a+)
-%     'permute'     permute, one matrix product, permute back (any version,
-%                   including Octave)
+%     'tensorprod'  tensorprod(X,M,2,2) followed by a permute  (MATLAB R2022a+)
+%     'permute'     permute, one matrix product, permute back  (any version,
+%                                                               including Octave)
 %     'loop'        a loop over the c pages, X(:,:,k)*M.' (any version; what
 %                   pagemtimes does internally, so it wins when pages are big)
+%
 %  All methods give the same result up to rounding; the choice only affects
 %  speed.  The cases a = 1 and c = 1 need no permutation and are handled
 %  directly by a single matrix product.
@@ -38,7 +41,7 @@ function [Y] = kronModeProduct(X,M,a,c,method)
 
   persistent hasPagemtimes defaultMethod
   if ( isempty(hasPagemtimes) )
-    hasPagemtimes = exist('pagemtimes')>=2;  % file or built-in
+    hasPagemtimes = exist('pagemtimes')>=2;    % file or built-in
     defaultMethod = 'auto';
   end
   if ( ischar(X) && strcmp(X,'default') )      % set the default (benchmarks)
@@ -56,7 +59,7 @@ function [Y] = kronModeProduct(X,M,a,c,method)
     Y = reshape(reshape(X,a,n)*M.',[],1);
     return
   end
-  if ( a==1 )                                  % fastest mode
+  if ( a==1 )                                              % fastest mode
     Y = reshape(M*reshape(X,n,c),[],1);
     return
   end
@@ -67,7 +70,7 @@ function [Y] = kronModeProduct(X,M,a,c,method)
   if ( strcmp(method,'auto') )
     if ( hasPagemtimes )
       method = 'pagemtimes';
-    elseif ( c<=a )
+    elseif ( c<=a || a*n*c>=2.5e7 )                        % tuned parameter
       method = 'loop';
     else
       method = 'permute';
@@ -76,7 +79,7 @@ function [Y] = kronModeProduct(X,M,a,c,method)
 
   switch method
     case 'pagemtimes'
-      Y = pagemtimes(reshape(X,a,n,c),M.');                % a x m x c
+      Y = pagemtimes(reshape(X,a,n,c),M.');                      % a x m x c
 
     case 'tensorprod'
       Y = permute(tensorprod(reshape(X,a,n,c),M,2,2),[1 3 2]);   % a x m x c

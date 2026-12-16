@@ -6,17 +6,23 @@ function [G] = kronMonomialGroups(n,d)
 %
 %  The entries of kron(x,kron(x,...,x)) (d copies of the n-vector x) are
 %  indexed by multi-indices (i_1,...,i_d).  Entries whose multi-indices are
-%  permutations of each other are another copy of the same monomial.  This 
-%  function labels each entry with the linear index of the sorted multi-index 
-%  (its canonical representative), so that
+%  permutations of each other are the same monomial.  This function labels
+%  each entry with the linear index of the sorted multi-index (its canonical
+%  representative), so that
 %
-%     G.key(j)    is the canonical index (in 1..n^d) of entry j, and
-%     G.count(c)  is the number of entries with canonical index c.
+%     G.key(j)        is the canonical index (in 1..n^d) of entry j,
+%     G.canon         lists the distinct canonical indices (one per
+%                     monomial, increasing), and
+%     G.groupSize(i)  is the number of entries with canonical index
+%                     G.canon(i).
+%
+%  (An n^d vector of counts was stored before; G.canon and G.groupSize
+%  hold the same information in about n^d/d! entries.)
 %
 %  The groups depend only on (n,d).  They are computed once and kept in a
 %  persistent cache, so repeated calls (e.g. from kronMonomialSymmetrize at
-%  every degree of a PQR solve) are free.  The cache uses about 12*n^d
-%  bytes per (n,d) pair; free it with  kronMonomialGroups('clear').
+%  every degree of a PQR solve) are free.  The cache uses about 4*n^d
+%  bytes per (n,d) pair (8*n^d once n^d >= 2^32); free it with  kronMonomialGroups('clear').
 %
 %  The multi-indices are sorted with a vectorized sorting network on the d
 %  digit columns, which avoids sorting an n^d-by-d array row by row.
@@ -25,6 +31,7 @@ function [G] = kronMonomialGroups(n,d)
 %          kronMonomialGroups('clear');   % clears the cache in this function
 %
 %  Author: Jeff Borggaard, Virginia Tech
+%          Aided by Claude Code
 %
 %  License: MIT
 %
@@ -40,7 +47,7 @@ function [G] = kronMonomialGroups(n,d)
   end
 
   if ( isempty(cache) )
-    cache = struct('n',{},'d',{},'key',{},'count',{});
+    cache = struct('n',{},'d',{},'key',{},'canon',{},'groupSize',{});
   end
   for i=1:length(cache)
     if ( cache(i).n==n && cache(i).d==d )
@@ -87,8 +94,11 @@ function [G] = kronMonomialGroups(n,d)
   end
 
   count = accumarray(double(key),1,[N,1]);
+  canon = find(count);
+  groupSize = count(canon);
+  clear count
 
-  G = struct('n',n,'d',d,'key',key,'count',count);
+  G = struct('n',n,'d',d,'key',key,'canon',canon,'groupSize',groupSize);
   cache(end+1) = G;
 
 end % function kronMonomialGroups

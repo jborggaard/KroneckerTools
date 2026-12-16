@@ -1,16 +1,22 @@
-function [x,solver] = KroneckerSumSolver(A,b,degree,solver,tol)
-%KroneckerSumSolver Solves a k-way Lyapunov (Kronecker sum) system.
+function [x,solver] = KroneckerSumSolver(A,b,degree,solver,E)
+%solveKroneckerSum Solves an N-way Lyapunov (Kronecker sum) system.
 %
 %  Solves the linear system
 %
 %     (kron(A,eye(n^(k-1))) + kron(eye(n),kron(A,eye(n^(k-2)))) + ...
 %                                     + kron(eye(n^(k-1)),A)) x = b
 %
-%  with k = degree, by sending it to one of the solvers below.  This is the
+%  with d = degree, by sending it to one of the solvers below.  With a fifth
+%  argument E (invertible), A is replaced by A/E = A*inv(E) in the Kronecker
+%  sum.  For a descriptor system E x' = F x the value-function equations use
+%  (E\F)' = F'/E', i.e. solveKroneckerSum(F',b,d,solver,E').  The spectral
+%  solver then uses the generalized eigenproblem of the pencil (A',E') and
+%  never forms A/E; the other solvers form the n-by-n matrix A/E.  This is the
 %  single entry point for Kronecker sum solves in QQR and KroneckerTools.
 %
 %  Usage:  x = KroneckerSumSolver(A,b,degree);
 %          [x,solver] = KroneckerSumSolver(A,b,degree,solver);
+%          [x,solver] = KroneckerSumSolver(A,b,degree,solver,E);
 %
 %  Inputs:
 %     A       an n-by-n matrix (or a cell array whose entries all equal A,
@@ -35,9 +41,11 @@ function [x,solver] = KroneckerSumSolver(A,b,degree,solver,tol)
 %                            not yet implemented)
 
 %        Case, hyphens, underscores and spaces are ignored, so 'BartelsStewart'
-%        and 'bartels' work as well.  The options 'LyapunovRecursive'
-%        and 'LaplaceRecursive' from prior versions select the 
-%        tensor-recursive solver.
+%        and 'bartels' work as well.  The older names 'LyapunovRecursive'
+%        and 'LaplaceRecursive' select the tensor-recursive solver.
+%
+%     E       (optional) an invertible n-by-n matrix (e.g. a FEM mass
+%             matrix); [] or omitted means the identity
 %
 %  Outputs:
 %     x       the solution, a column of length n^degree
@@ -65,8 +73,8 @@ function [x,solver] = KroneckerSumSolver(A,b,degree,solver,tol)
   if ( nargin<4 || isempty(solver) )
     solver = 'default';
   end
-  if ( nargin<5 || isempty(tol) )
-    tol    = 1e-8;
+  if ( nargin<5 )
+    E = [];
   end
   
   n = size(A,1);
@@ -80,6 +88,11 @@ function [x,solver] = KroneckerSumSolver(A,b,degree,solver,tol)
 
   if ( strcmp(key,'default') )
     key = 'spectral';
+  end
+
+  %  every solver except spectral works with the explicit matrix A/E
+  if ( ~isempty(E) && ~strcmp(key,'spectral') )
+    A = A/E;
   end
 
   switch key
@@ -103,12 +116,13 @@ function [x,solver] = KroneckerSumSolver(A,b,degree,solver,tol)
 
     case 'spectral'
       solver = 'spectral';
-      [x,converged] = KroneckerSumSolverSpectral(A,b,degree,tol);
+      [x,converged] = KroneckerSumSolverSpectral(A,b,degree,[],E);
       if ( ~converged )
-        st = ['The spectral solver was inaccurate, passing problem to ',...
-             sprintf('the (degree %d) bartels-stewart instead',degree)];
-        warning(st)
-        solver = 'bartels-stewart (spectral failed to meet tolerance)';
+        if ( ~isempty(E) ), A = A/E; end
+        warning('solveKroneckerSum:spectralFallback',...
+                ['solveKroneckerSum: the spectral solve was inaccurate ',...
+                 '(degree %d), using bartels-stewart instead'],degree)
+        solver = 'bartels-stewart (spectral fallback)';
         Al = cell(1,degree);
         [Al{:}] = deal(A);
         x = KroneckerSumSolverBartelsStewart(Al,b,degree);
